@@ -1,0 +1,167 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="description" content="Check pet clothing dimensions and format a Shopify size-chart metafield.">
+  <title>Shopify Size Chart Checker</title>
+  <style>
+    * { box-sizing: border-box; }
+    body { margin: 0; background: #f6f3eb; color: #24211d; font: 1rem/1.5 system-ui, sans-serif; }
+    main { max-width: 760px; margin: auto; padding: 3rem 1rem; }
+    h1 { margin: 0; font: 700 clamp(2rem, 6vw, 3rem)/1.1 Georgia, serif; }
+    header p { margin: 0.6rem 0 1.5rem; }
+    section { padding: clamp(1rem, 4vw, 1.5rem); margin-block: 1rem; background: #fffdf7; border: 1px solid #d5cbbb; border-radius: 12px; }
+    label, h2 { font-size: 1.15rem; font-weight: 700; }
+    h2 { margin: 0; }
+    textarea { display: block; width: 100%; padding: 0.75rem; border: 1px solid #988c7d; border-radius: 6px; background: #fff; font: 0.95rem/1.45 ui-monospace, monospace; color: inherit; resize: vertical; }
+    p { margin: 0.35rem 0 0.75rem; }
+    .actions { display: flex; flex-wrap: wrap; gap: 0.5rem; margin-top: 0.75rem; }
+    button { min-height: 44px; padding: 0.55rem 0.9rem; border-radius: 6px; border: 1px solid #583a27; background: #583a27; color: #fff; font: inherit; cursor: pointer; }
+    button.secondary { background: transparent; color: #583a27; }
+    :focus-visible { outline: 2px solid #316456; outline-offset: 3px; }
+    #errors { color: #852d24; }
+    #errors:empty, #status:empty { margin: 0; }
+    .table { overflow-x: auto; margin: 0.75rem 0; }
+    table { border-collapse: collapse; width: 100%; text-align: left; }
+    td, th { padding: 0.5rem; border-bottom: 1px solid #d5cbbb; white-space: nowrap; }
+    thead { background: #f6f3eb; }
+  </style>
+</head>
+<body>
+  <main>
+    <header>
+      <h1>Shopify Size Chart Checker</h1>
+      <p>Check supplier measurements and format a size chart for a Shopify product metafield.</p>
+    </header>
+    <section>
+      <form id="chart-form">
+        <label for="source">Supplier measurements in centimetres</label>
+        <p id="format">Use one row per size in this order: size, chest, back, neck. Separate columns with tabs, semicolons or pipes. Ranges such as 54–60 are supported.</p>
+        <textarea id="source" aria-describedby="format" rows="7" placeholder="Size;Chest;Back;Neck" spellcheck="false"></textarea>
+        <div class="actions">
+          <button type="submit">Check and format</button>
+          <button type="button" class="secondary" id="example">Load sample data</button>
+        </div>
+      </form>
+      <ul id="errors" role="alert"></ul>
+    </section>
+    <section id="result" hidden aria-labelledby="result-title">
+      <h2 id="result-title">Shopify metafield text</h2>
+      <p>Paste into the multi-line product metafield that your theme uses for size charts.</p>
+      <div class="table" tabindex="0" role="region" aria-label="Size chart preview">
+        <table>
+          <thead><tr><th scope="col">Size</th><th scope="col">Chest (cm)</th><th scope="col">Back (cm)</th><th scope="col">Neck (cm)</th></tr></thead>
+          <tbody id="preview"></tbody>
+        </table>
+      </div>
+      <textarea id="output" aria-label="Formatted text" readonly rows="5"></textarea>
+      <div class="actions">
+        <button type="button" id="copy">Copy text</button>
+      </div>
+      <p id="status" role="status"></p>
+    </section>
+  </main>
+  <script>
+    const source = document.querySelector('#source');
+    const result = document.querySelector('#result');
+    const output = document.querySelector('#output');
+    const preview = document.querySelector('#preview');
+    const errors = document.querySelector('#errors');
+    const status = document.querySelector('#status');
+
+    function clearResult() {
+      result.hidden = true;
+      output.value = '';
+      preview.replaceChildren();
+      errors.replaceChildren();
+      status.textContent = '';
+    }
+
+    function measurement(value) {
+      const match = /^(\d+(?:[.,]\d+)?)(?:\s*[-–—]\s*(\d+(?:[.,]\d+)?))?(?:\s*cm)?$/i.exec(value);
+      if (!match) return null;
+      const low = Number(match[1].replace(',', '.'));
+      const high = match[2] ? Number(match[2].replace(',', '.')) : low;
+      if (!Number.isFinite(low) || !Number.isFinite(high) || low <= 0 || high < low) return null;
+      return match[2] ? low + '–' + high : String(low);
+    }
+
+    function parse(text) {
+      const rows = [];
+      const problems = [];
+      const seen = new Set();
+      let first = true;
+      for (const [index, raw] of text.split(/\r?\n/).entries()) {
+        const line = raw.trim();
+        if (!line) continue;
+        const cells = line.split(/[\t;|]/).map(cell => cell.trim());
+        const [size, ...values] = cells;
+        const header = /^(size|taille)$/i.test(size) && /^(chest|poitrail)(\s*\(cm\))?$/i.test(values[0] ?? '');
+        if (first && cells.length === 4 && header) {
+          first = false;
+          continue;
+        }
+        first = false;
+        const row = 'Line ' + (index + 1) + ': ';
+        if (cells.length !== 4 || !size) {
+          problems.push(row + 'enter a size and three measurements.');
+          continue;
+        }
+        if (seen.has(size.toLowerCase())) {
+          problems.push(row + 'duplicate size ' + size + '.');
+          continue;
+        }
+        const dimensions = values.map(measurement);
+        if (dimensions.includes(null)) {
+          problems.push(row + 'enter positive centimetres or a range in ascending order.');
+          continue;
+        }
+        seen.add(size.toLowerCase());
+        rows.push([size, ...dimensions]);
+      }
+      if (!rows.length && !problems.length) problems.push('Enter at least one size row.');
+      return { rows, problems };
+    }
+
+    document.querySelector('#chart-form').addEventListener('submit', event => {
+      event.preventDefault();
+      clearResult();
+      const { rows, problems } = parse(source.value);
+      if (problems.length) {
+        for (const problem of problems) {
+          const item = document.createElement('li');
+          item.textContent = problem;
+          errors.append(item);
+        }
+        source.focus();
+        return;
+      }
+      for (const row of rows) {
+        const tr = preview.insertRow();
+        for (const value of row) tr.insertCell().textContent = value;
+      }
+      output.value = rows.map(row => row.join(' | ')).join('\n');
+      result.hidden = false;
+      output.focus();
+    });
+
+    source.addEventListener('input', clearResult);
+    document.querySelector('#example').addEventListener('click', () => {
+      clearResult();
+      source.value = 'Size;Chest;Back;Neck\nSample A;44–49;31;28\nSample B;50–56;35;33';
+      source.focus();
+    });
+    document.querySelector('#copy').addEventListener('click', async () => {
+      try {
+        await navigator.clipboard.writeText(output.value);
+        status.textContent = 'Copied.';
+      } catch {
+        output.focus();
+        output.select();
+        status.textContent = 'Text selected. Press Ctrl+C or Command+C to copy.';
+      }
+    });
+  </script>
+</body>
+</html>
